@@ -1,0 +1,57 @@
+# Runs when the main branch changes (a pull request was merged, or the owner pushed).
+#
+# It compiles the theme files that are new or changed, writes the list the car app reads, signs
+# the list and commits the result. The signing key is a secret of the repository
+# (LIBRARY_SIGNING_KEY) and is handed to the one step that signs, to nothing else. A copy of this
+# library without that secret and without library-key.pub.pem publishes an unsigned list, which
+# the car app takes from a library its driver added by hand.
+name: Publish the library
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Get the library as it is now
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: The tool's own tests
+        run: node --test tests/library.test.cjs
+
+      - name: Compile what is new or changed and write the list
+        run: node tools/library.cjs build
+
+      - name: Sign the list
+        env:
+          LIBRARY_SIGNING_KEY: ${{ secrets.LIBRARY_SIGNING_KEY }}
+        run: node tools/sign.cjs
+
+      - name: Check what the car app will find
+        run: node tools/library.cjs verify
+
+      - name: Commit what changed
+        run: |
+          git add -A themes sketches catalog.json
+          if git diff --cached --quiet; then
+            echo "Nothing new to publish."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Library: compiled themes and list"
+          git push origin HEAD:main

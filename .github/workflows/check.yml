@@ -1,0 +1,63 @@
+# Runs on every pull request. It is given no secret and may only read.
+#
+# It compiles each theme file the way the car app would and says what it found. The tool it runs
+# is the library's own from before the pull request, never the copy the pull request brings: a
+# pull request cannot change its own check.
+name: Check theme files
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Get the library as it would be with this pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proposed
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Take the library's tool from before the pull request
+        run: |
+          mkdir library
+          git -C proposed archive HEAD^1 | tar -x -C library
+
+      - name: From somebody else's copy, theme files only
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          git -C proposed diff --name-only HEAD^1 HEAD > changed.txt
+          if grep -v '^sources/' changed.txt; then
+            echo "::error::This pull request changes files outside sources/ (listed above). Send theme files only: the library makes everything else itself."
+            exit 1
+          fi
+          echo "Only theme files in sources/: good."
+
+      - name: Every theme file compiles and the car app would take it
+        shell: bash
+        run: |
+          set +e
+          node library/tools/library.cjs check --root proposed > report.txt 2>&1
+          failed=$?
+          cat report.txt
+          {
+            if [ "$failed" -eq 0 ]; then echo "### Every theme file passes"; else echo "### A theme file was refused"; fi
+            echo "<pre>"
+            sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' report.txt
+            echo "</pre>"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+
+      - name: The tool's own tests, when the pull request is the library's own
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        working-directory: proposed
+        run: node --test tests/library.test.cjs

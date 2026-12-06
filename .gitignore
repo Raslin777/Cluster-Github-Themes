@@ -1,0 +1,6 @@
+# A private key never belongs here: the library's lives in the repository's secrets only.
+*.pem
+!library-key.pub.pem
+*.key
+.env
+node_modules/

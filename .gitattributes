@@ -1,0 +1,6 @@
+# What the library hashes must reach every checkout byte for byte.
+*.idv7pkg binary
+*.idv7theme -text
+catalog.json -text
+sketches/*.json -text
+library-key.pub.pem text eol=lf

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<!-- A library on an address of its own (not owner.github.io/repository) names itself here,
+     as owner/repository. On GitHub Pages leave it empty: the address says it. -->
+<meta name="library" content="">
+<title>Cluster-Github-Themes</title>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="kicker">Theme library <span data-needs-repo hidden>· <span data-repo></span></span></p>
+    <h1 data-repo-name>Cluster-Github-Themes</h1>
+    <p class="lead">Instrument cluster themes for <strong>My Cluster</strong>, an app for BMW iDrive 7 head units.
+      The app reads this library by itself and installs a theme from its Themes tab.
+      This page is for looking at the themes, taking their files and sending in one of your own.</p>
+    <p class="state" id="state" role="status">Reading the list ...</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section aria-labelledby="themes-title">
+    <div class="row">
+      <h2 id="themes-title">Themes</h2>
+      <input id="search" type="search" placeholder="Find by name or author" aria-label="Find a theme by name or author" hidden>
+    </div>
+    <div class="grid" id="grid"></div>
+    <p class="empty" id="empty" hidden></p>
+  </section>
+
+  <section class="two">
+    <div class="panel" aria-labelledby="car-title">
+      <h2 id="car-title">In the car</h2>
+      <ol>
+        <li>Give the head unit internet (a phone hotspot) and park the car.</li>
+        <li>In My Cluster, turn on <em>Settings &gt; Online themes</em>. It is off until you do.</li>
+        <li>Open the <em>Themes</em> tab. Themes that are not in the car yet come after the ones that are, each with where it is from. <em>Install</em> asks once more, then fetches the theme and puts it on show.</li>
+      </ol>
+      <p data-needs-repo hidden>A car whose My Cluster does not know this library yet: <em>Libraries &gt; Add a library</em>, and type <code data-repo></code>. The app marks a library added this way as one nobody checked.</p>
+      <p class="small">The app checks every theme before it takes it: the size and checksum the list names, and that the theme is one it can draw.</p>
+    </div>
+
+    <div class="panel" aria-labelledby="add-title">
+      <h2 id="add-title">Add a theme</h2>
+      <ol>
+        <li>Make the theme in idv7lol Studio and save its theme file (<code>.idv7theme</code>). <em>Build &amp; Deploy</em> there must show no warning.</li>
+        <li>Name the file after the theme's id, for example <code>my-theme.idv7theme</code> for the id <code>my-theme</code>.</li>
+        <li data-needs-repo hidden><a data-web="/upload/main/sources">Upload it to the folder <code>sources</code></a> with a free GitHub account, and choose to propose the change. GitHub makes a copy of the library under your account and opens a pull request from it.</li>
+        <li data-without-repo>Upload it to the folder <code>sources</code> of this library's repository on GitHub and propose the change as a pull request.</li>
+        <li>A check compiles the file the way the car would and reports under the pull request within a minute or two. Nothing is listed until the library's owner has looked at it and merged it.</li>
+        <li>After that the library compiles the theme, lists it and signs the list by itself. Cars see it the next time they look.</li>
+      </ol>
+      <p class="small">Send only what is yours to share: no logos, badges or pictures of anybody else, a car maker's included. Send the theme file only. <a data-web="#sending-a-theme" data-needs-repo hidden>The terms and the limits are in the README.</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>The list this page shows is <code>catalog.json</code>, the same file the car app reads. A file you take here is checked against it before it is saved.
+    <a data-web="" data-needs-repo hidden>The library on GitHub</a></p>
+  <p>Not affiliated with, endorsed by or supported by BMW AG or by the idv7lol project.</p>
+</footer>
+
+<dialog id="detail" aria-label="A theme">
+  <button type="button" id="detail-close" class="close" aria-label="Close">Close</button>
+  <div id="detail-body"></div>
+</dialog>
+
+<noscript><p class="wrap">This page needs JavaScript to read the list of themes. The files are in the folders <code>themes</code> and <code>sources</code> of the repository.</p></noscript>
+<script src="site.js"></script>
+</body>
+</html>

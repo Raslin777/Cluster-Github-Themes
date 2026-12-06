@@ -1,0 +1,43 @@
+Cluster-Github-Themes - a library of instrument cluster themes for the app My Cluster
+Copyright (C) 2026 Raslin777, for the tools, the gallery page and the jobs
+Copyright (C) 2026 idv7lol contributors, for the files of idv7lol in tools/check
+
+Licensed under the GNU General Public License, version 3 or (at your option) any later version.
+The full text is in the file LICENSE. This program comes with no warranty.
+
+This library is not idv7lol and not part of the idv7lol project; questions about it do not
+belong with that project. It is not affiliated with, endorsed by or supported by BMW AG.
+
+--------------------------------------------------------------------------------
+Where each part is from
+--------------------------------------------------------------------------------
+
+tools/library.cjs, tools/sign.cjs, tools/new-key.cjs, tests/, index.html, site.js, site.css,
+.github/workflows/
+   Written for this library. Copyright (C) 2026 Raslin777. GPL-3.0-or-later.
+
+tools/check/usb_themes.js, tools/check/shaders.js
+   From the car app of idv7lol, version 0.2.34 (https://github.com/ALMSTRA/idv7lol, folder
+   apps/idv7lol, commit 28098e2965a56a27e43cd6008da9665658d2185d), unchanged.
+   Copyright (C) 2026 idv7lol contributors. GPL-3.0-or-later.
+   They are the check a compiled theme is put through before the car app takes it, and the
+   list of the drawing programs a theme may name.
+
+tools/check/compile-theme.cjs
+   The theme compiler of idv7lol: the packages theme-compiler, theme-schema, theme-engine and
+   vehicle-signals of its repository at the commit above, unchanged, Copyright (C) 2026
+   idv7lol contributors, GPL-3.0-or-later. They are written in TypeScript; the build of
+   My Cluster (tools/build.py and tools/compiler in projects/My-Cluster of
+   https://github.com/Raslin777/mgu-private-apps) makes them into this one file, together
+   with the few lines of that app that hand the compiler a theme file. The top of the file
+   says the same.
+
+zod 4.6.7, inside tools/check/compile-theme.cjs
+   The library idv7lol's theme schema is written with (https://github.com/colinhacks/zod).
+   Copyright (c) 2025 Colin McDonnell. MIT License, in LICENSES/MIT-zod.txt.
+
+sources/*.idv7theme, and what the library makes of them (themes/*.idv7pkg, sketches/*.json and
+their entries in catalog.json)
+   Each theme is its author's, named in the theme, under Creative Commons Attribution 4.0
+   International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), as its file says.
+   The library compiles a theme as it was sent and does not change it.
