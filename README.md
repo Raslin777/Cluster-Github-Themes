@@ -10,10 +10,6 @@ itself. With *Settings > Online themes* switched on and internet in the car,
 its Themes tab shows the themes that are here and not in the car yet, and
 installs the one you pick. Nothing has to be copied by hand.
 
-> **State on 2026-12-06.** This library is new, and the version of My Cluster
-> that reads it, 0.2.0, is not released yet. What is said here about the car
-> holds once it is. This note goes then.
-
 This repository is the whole library. There is no server behind it: the files
 are served by GitHub, the gallery is a GitHub Pages site made of the files in
 this folder, and a theme is added by pull request.
