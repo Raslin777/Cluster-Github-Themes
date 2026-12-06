@@ -5,14 +5,17 @@
 //
 // A library is three things in one public repository:
 //   sources/<id>.idv7theme   a theme file as idv7lol Studio saves it; this is what people send
-//   themes/<id>.idv7pkg      the same theme compiled for the car, made here and never by hand
+//   themes/<id>.idv7pkg      the same theme compiled for the car, made here; one the library's
+//                            owner put here is kept as it is when it holds what its theme file
+//                            compiles to
 //   catalog.json             the list the car app and the gallery page read, made here
 //   sketches/<id>.json       a rough picture of each theme for the gallery page, made here
 //
 //   node tools/library.cjs check     every theme file compiles and the car app would take it;
 //                                    nothing is written (what a pull request is put through)
-//   node tools/library.cjs build     compile what is new or changed, drop what is gone, write
-//                                    catalog.json (not signed: tools/sign.cjs signs it)
+//   node tools/library.cjs build     compile what is new or changed and write catalog.json (not
+//                                    signed: tools/sign.cjs signs it). It deletes nothing: a
+//                                    compiled theme whose file is gone only leaves the list
 //   node tools/library.cjs verify    catalog.json and the files in themes/ belong together, and
 //                                    its signature is the one of library-key.pub.pem, when the
 //                                    library has that file
@@ -22,6 +25,7 @@
 // are the three files in tools/check. Nothing here asks a network.
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const crypto = require('crypto');
 
 const usb = require('./check/usb_themes.js');
@@ -94,19 +98,51 @@ async function make(source, now) {
     let checked;
     try { checked = usb.readPackage(bytes, { appVersion: APP_VERSION, shaders: SHADERS, fonts: FONTS }); } catch (e) { return { ok: false, problems: ['the car app would not take it: ' + ((e && e.message) || e)] }; }
     if (checked.meta.id !== source.id) return { ok: false, problems: ['the theme\'s id is "' + checked.meta.id + '" but the file is named "' + source.name + '": name the file ' + checked.meta.id + SOURCE_EXT] };
+    return { ok: true, problems: [], bytes: bytes, item: itemOf(source, text, bytes, checked) };
+}
+
+// A theme's entry in the catalog, from its compiled package as the car app's check read it.
+function itemOf(source, text, bytes, checked) {
     const theme = checked.theme;
     return {
-        ok: true, problems: [], bytes: bytes,
-        item: {
-            id: source.id, name: cut(checked.meta.name, 60), author: cut(checked.meta.author, 60), version: cut(checked.meta.version, 20),
-            description: brief(theme.description, 240),
-            size: bytes.length, sha256: sha256(bytes), path: 'themes/' + source.id + PACKAGE_EXT,
-            layers: theme.pieces.length + theme.images.length,
-            background: typeof theme.background === 'string' ? theme.background : '#000000',
-            colors: coloursOf(theme), preview: theme.preview,
-            source: 'sources/' + source.name, sourceSha256: sha256(text)
-        }
+        id: source.id, name: cut(checked.meta.name, 60), author: cut(checked.meta.author, 60), version: cut(checked.meta.version, 20),
+        description: brief(theme.description, 240),
+        size: bytes.length, sha256: sha256(bytes), path: 'themes/' + source.id + PACKAGE_EXT,
+        layers: theme.pieces.length + theme.images.length,
+        background: typeof theme.background === 'string' ? theme.background : '#000000',
+        colors: coloursOf(theme), preview: theme.preview,
+        source: 'sources/' + source.name, sourceSha256: sha256(text)
     };
+}
+
+// What a compiled theme holds, apart from the two times the compiler writes into it (when it was
+// compiled and when it was packed): two packages that give the same text hold the same theme,
+// compiled at different times. null for a file that is no package.
+function contentOf(bytes) {
+    const plain = value => {
+        if (Array.isArray(value)) return '[' + value.map(plain).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + plain(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+    };
+    try {
+        if (bytes.length > LIMITS.packageBytes) return null;
+        const doc = JSON.parse(zlib.gunzipSync(bytes).toString('utf8'));
+        if (!doc || typeof doc !== 'object' || !doc.theme || typeof doc.theme !== 'object') return null;
+        delete doc.createdAt;
+        delete doc.theme.compiledAt;
+        return plain(doc);
+    } catch (e) { return null; }
+}
+
+// The compiled file already in themes/ kept as it is, when it holds what the theme file compiles
+// to (made.bytes) and the car app takes it: its catalog entry, or null.
+function keptAs(source, there, made) {
+    const held = contentOf(there);
+    if (held === null || held !== contentOf(made.bytes)) return null;
+    try {
+        const checked = usb.readPackage(there, { appVersion: APP_VERSION, shaders: SHADERS, fonts: FONTS });
+        return checked.meta.id === source.id ? itemOf(source, fs.readFileSync(source.file), there, checked) : null;
+    } catch (e) { return null; }
 }
 
 // The colours of a theme's first palette, as the catalog and a sketch carry them.
@@ -147,7 +183,10 @@ async function check(root, out) {
 }
 
 // build: themes/ and catalog.json made to match sources/. A theme whose file did not change
-// keeps its compiled package byte for byte. Gives { failed, changed }.
+// keeps its compiled package byte for byte, and so does a compiled file that is in themes/ already
+// and holds what the theme file compiles to, whoever put it there. Nothing is deleted, and a
+// compiled file is replaced only by a new build of the theme file it was built from: when it is
+// the one the last catalog names. Gives { failed, changed }.
 async function build(root, out, clock) {
     const before = readCatalog(root);
     const known = {};
@@ -173,18 +212,30 @@ async function build(root, out, clock) {
             made.problems.forEach(line => out('         ' + line));
             continue;
         }
-        fs.writeFileSync(target, made.bytes);
-        fs.writeFileSync(path.join(pictures, source.id + '.json'), sketchFile(made.bytes));
-        items.push(made.item);
-        out((old ? 'UPDATED  ' : 'ADDED    ') + source.name + '  "' + made.item.name + '" ' + made.item.version);
+        const there = fs.existsSync(target) ? fs.readFileSync(target) : null;
+        const kept = there ? keptAs(source, there, made) : null;
+        if (there && !kept && !(old && sha256(there) === old.sha256)) {
+            // not made by this tool for the list, and not this theme: it is not overwritten
+            failed++;
+            out('REFUSED  ' + source.name);
+            out('         themes/' + source.id + PACKAGE_EXT + ' is there already and does not hold what this theme file compiles to.');
+            out('         The library overwrites and deletes nothing it did not make: take that file out, or put the one compiled from this theme file there.');
+            continue;
+        }
+        const bytes = kept ? there : made.bytes;
+        const item = kept || made.item;
+        if (!kept) fs.writeFileSync(target, bytes);
+        fs.writeFileSync(path.join(pictures, source.id + '.json'), sketchFile(bytes));
+        items.push(item);
+        out((old ? 'UPDATED  ' : 'ADDED    ') + source.name + '  "' + item.name + '" ' + item.version + (kept ? '  (the compiled file in themes/ is kept as it is)' : ''));
     }
     if (failed) { out('Nothing was listed: ' + failed + ' theme file(s) refused.'); return { failed: failed, changed: false }; }
     if (items.length > LIMITS.themes) { out('More than ' + LIMITS.themes + ' themes: the car app reads no more.'); return { failed: 1, changed: false }; }
-    // a compiled theme whose file is gone goes too, and its sketch
+    // nothing is deleted: a compiled theme whose file is gone stays where it is, with its sketch,
+    // and only leaves the list (the car app and the gallery see only what the list names)
     const keep = {};
-    items.forEach(item => { keep[item.id + PACKAGE_EXT] = true; keep[item.id + '.json'] = true; });
-    fs.readdirSync(dir).filter(name => name !== '.gitkeep' && !keep[name]).forEach(name => { fs.unlinkSync(path.join(dir, name)); out('REMOVED  themes/' + name); });
-    fs.readdirSync(pictures).filter(name => name !== '.gitkeep' && !keep[name]).forEach(name => fs.unlinkSync(path.join(pictures, name)));
+    items.forEach(item => { keep[item.id + PACKAGE_EXT] = true; });
+    fs.readdirSync(dir).filter(name => name !== '.gitkeep' && !keep[name]).forEach(name => out('LEFT     themes/' + name + ': no theme file in sources/ has its id, so it is not listed. It stays where it is.'));
     items.sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : a.id < b.id ? -1 : 1));
     const same = before && JSON.stringify(before.themes) === JSON.stringify(items);
     if (same) { out('catalog.json: ' + items.length + ' theme(s), nothing changed'); return { failed: 0, changed: false }; }
@@ -199,6 +250,8 @@ async function build(root, out, clock) {
 }
 
 // verify: what the car app will find. Gives the list of what is wrong (empty: all is well).
+// A compiled theme or a sketch the list does not name is noted, not wrong: the library deletes
+// nothing, and the car app and the gallery see only what the list names.
 function verify(root, out) {
     const wrong = [];
     const catalog = readCatalog(root);
@@ -221,10 +274,11 @@ function verify(root, out) {
         if (!item.source || !fs.existsSync(source) || sha256(fs.readFileSync(source)) !== item.sourceSha256) wrong.push(name + ' was not made from the theme file that is in sources/ now');
         return null;
     });
-    if (fs.existsSync(dir)) fs.readdirSync(dir).filter(name => name !== '.gitkeep' && !listed[name]).forEach(name => wrong.push('themes/' + name + ' is not in the catalog'));
+    const notes = [];
+    if (fs.existsSync(dir)) fs.readdirSync(dir).filter(name => name !== '.gitkeep' && !listed[name]).forEach(name => notes.push('themes/' + name + ' is not in the catalog (the car app does not see it)'));
     const pictures = path.join(root, 'sketches');
     if (fs.existsSync(pictures)) fs.readdirSync(pictures).filter(name => name !== '.gitkeep').forEach(name => {
-        if (!listed[name.replace(/\.json$/, '') + PACKAGE_EXT]) return wrong.push('sketches/' + name + ' belongs to no theme of the catalog');
+        if (!listed[name.replace(/\.json$/, '') + PACKAGE_EXT]) return notes.push('sketches/' + name + ' belongs to no theme of the catalog (the gallery does not show it)');
         const sketch = readJson(path.join(pictures, name));
         if (!sketch || !Array.isArray(sketch.shapes)) wrong.push('sketches/' + name + ' is no sketch');
         return null;
@@ -240,6 +294,7 @@ function verify(root, out) {
         signature = good ? 'signed with the library\'s key' : '';
         if (!good) wrong.push(catalog.sig ? 'the signature is not the one of ' + KEY_FILE : 'the catalog is not signed, and this library has a key (' + KEY_FILE + ')');
     } else if (catalog.sig) signature = 'signed, but the library has no ' + KEY_FILE + ' to check it with';
+    notes.forEach(line => out('NOTE     ' + line));
     wrong.forEach(line => out('WRONG    ' + line));
     out('catalog.json: ' + catalog.themes.length + ' theme(s), number ' + catalog.seq + (signature ? ', ' + signature : '') + (wrong.length ? '; ' + wrong.length + ' thing(s) wrong' : '; all as the car app expects'));
     return wrong;

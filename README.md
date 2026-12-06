@@ -25,7 +25,7 @@ this folder, and a theme is added by pull request.
 | | |
 |---|---|
 | `sources/<id>.idv7theme` | A theme as idv7lol Studio saves it. This is what people send, and the only thing they send. |
-| `themes/<id>.idv7pkg` | The same theme compiled for the car. Made by the library, never by hand. |
+| `themes/<id>.idv7pkg` | The same theme compiled for the car. Made by the library; one the library's owner puts here is kept as it is when it holds what its theme file compiles to. |
 | `catalog.json` | The list the car app and the gallery read: every theme with its size, checksum and a small sketch. Made and signed by the library. |
 | `sketches/<id>.json` | A rough picture of each theme for the gallery. Made by the library. |
 | `library-key.pub.pem` | The public half of the key the list is signed with (a library that signs has one). |
@@ -54,7 +54,9 @@ this folder, and a theme is added by pull request.
    Libraries tab is open).
 
 A new version of a theme is the same file sent again with a higher `version`
-in it. Taking a theme out is a pull request that deletes its file.
+in it. Taking a theme out is a pull request that deletes its file: the theme
+leaves the list. The library itself deletes nothing, so its compiled file
+stays in `themes/`, unlisted, until the owner deletes it.
 
 ### What is taken
 
@@ -81,9 +83,13 @@ A theme is merged or not at the owner's choice, and may be taken out again.
 ## How the list is made, and why it is signed
 
 `node tools/library.cjs build` compiles every theme file that is new or
-changed, removes the compiled theme of a file that is gone, and writes
-`catalog.json`. A theme whose file did not change keeps its compiled package
-byte for byte. `node tools/sign.cjs` then signs the text of the list with the
+changed and writes `catalog.json`. A theme whose file did not change keeps its
+compiled package byte for byte, and so does a compiled file that is in
+`themes/` already and holds what its theme file compiles to (only the time it
+was compiled may differ). The build deletes nothing and overwrites only a
+compiled file it made itself: a theme whose file is gone just leaves the list,
+and a compiled file that does not match its theme file stops the build with
+the reason. `node tools/sign.cjs` then signs the text of the list with the
 library's private key, and `node tools/library.cjs verify` checks that the
 list, the files and the signature belong together. GitHub runs the three after
 every change of the main branch (`.github/workflows/publish.yml`).

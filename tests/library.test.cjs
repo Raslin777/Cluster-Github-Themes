@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 
 const root = path.join(__dirname, '..');
@@ -24,6 +25,8 @@ function copy(t, names) {
 const lines = () => { const said = []; return { said: said, out: line => said.push(line) }; };
 const catalog = dir => { const env = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8')); return { sig: env.sig, body: JSON.parse(env.body), text: env.body }; };
 const ONE = 'g12-chicane.idv7theme';
+const TWO = ['g12-arrowhead-serif.idv7theme', ONE];
+const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 function keys() {
     const pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     return { secret: pair.privateKey.export({ type: 'sec1', format: 'pem' }), open: pair.publicKey.export({ type: 'spki', format: 'pem' }) };
@@ -77,8 +80,8 @@ test('a build compiles each theme file once, lists it as the car app reads it, a
     assert.ok(fs.readFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg')).equals(bytes));
 });
 
-test('a changed theme file is compiled again under a higher number; one that is gone leaves the list with its package', async t => {
-    const dir = copy(t);
+test('a changed theme file is compiled again under a higher number; one that is gone leaves the list, and its files stay', async t => {
+    const dir = copy(t, TWO);
     await library.build(dir, lines().out, () => new Date('2026-12-06T12:00:00Z'));
     const before = catalog(dir);
     assert.equal(before.body.themes.length, 2);
@@ -98,13 +101,55 @@ test('a changed theme file is compiled again under a higher number; one that is 
     assert.notEqual(after.body.themes.filter(x => x.id === 'g12-chicane')[0].sha256, before.body.themes.filter(x => x.id === 'g12-chicane')[0].sha256);
     assert.ok(fs.readFileSync(path.join(dir, 'themes', 'g12-arrowhead-serif.idv7pkg')).equals(other), 'the other theme was left alone');
     assert.deepEqual(library.verify(dir, lines().out), []);
-    // the theme file is taken out
+    // the theme file is taken out: the theme leaves the list, and the library deletes nothing
+    const kept = fs.readFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg'));
     fs.unlinkSync(source);
-    await library.build(dir, lines().out);
+    const gone = lines();
+    await library.build(dir, gone.out);
     assert.deepEqual(catalog(dir).body.themes.map(x => x.id), ['g12-arrowhead-serif']);
-    assert.deepEqual(fs.readdirSync(path.join(dir, 'themes')), ['g12-arrowhead-serif.idv7pkg']);
-    assert.deepEqual(fs.readdirSync(path.join(dir, 'sketches')), ['g12-arrowhead-serif.json']);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'themes')).sort(), ['g12-arrowhead-serif.idv7pkg', 'g12-chicane.idv7pkg']);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'sketches')).sort(), ['g12-arrowhead-serif.json', 'g12-chicane.json']);
+    assert.ok(fs.readFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg')).equals(kept), 'not a byte of it changed');
+    assert.ok(gone.said.some(line => /^LEFT {5}themes\/g12-chicane\.idv7pkg: no theme file in sources\/ has its id, so it is not listed/.test(line)), gone.said.join('\n'));
+    const checked = lines();
+    assert.deepEqual(library.verify(dir, checked.out), [], 'what the list does not name is no fault');
+    assert.ok(checked.said.some(line => /^NOTE {5}themes\/g12-chicane\.idv7pkg is not in the catalog/.test(line)), checked.said.join('\n'));
+});
+
+test('a compiled file put in themes/ by hand is kept byte for byte when it holds what its theme file compiles to, and never overwritten when it does not', async t => {
+    const dir = copy(t, [ONE]);
+    // the same theme compiled on another day and packed another way, as the library's owner may upload it
+    const made = await library.make(library.sources(dir)[0], () => new Date('2026-11-01T08:00:00Z'));
+    assert.ok(made.ok, made.problems.join('\n'));
+    const byHand = zlib.gzipSync(zlib.gunzipSync(made.bytes), { level: 1 });
+    assert.ok(!byHand.equals(made.bytes));
+    fs.mkdirSync(path.join(dir, 'themes'));
+    fs.writeFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg'), byHand);
+    const said = lines();
+    assert.deepEqual(await library.build(dir, said.out, () => new Date('2026-12-06T12:00:00Z')), { failed: 0, changed: true });
+    assert.ok(said.said.some(line => /^ADDED {4}g12-chicane\.idv7theme {2}"Chicane" [0-9.]+ {2}\(the compiled file in themes\/ is kept as it is\)$/.test(line)), said.said.join('\n'));
+    assert.ok(fs.readFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg')).equals(byHand), 'the file is the one that was put there');
+    const item = catalog(dir).body.themes[0];
+    assert.equal(item.size, byHand.length);
+    assert.equal(item.sha256, sha(byHand), 'the list names that file, so the car checks what it gets against it');
+    assert.equal(item.sourceSha256, sha(fs.readFileSync(path.join(dir, 'sources', ONE))));
+    assert.ok(fs.existsSync(path.join(dir, 'sketches', 'g12-chicane.json')));
     assert.deepEqual(library.verify(dir, lines().out), []);
+    assert.deepEqual(await library.build(dir, lines().out), { failed: 0, changed: false });
+    assert.ok(fs.readFileSync(path.join(dir, 'themes', 'g12-chicane.idv7pkg')).equals(byHand));
+
+    // one that holds something else (here an older version) is left as it is, and nothing is listed
+    const other = copy(t, [ONE]);
+    const doc = JSON.parse(zlib.gunzipSync(made.bytes).toString('utf8'));
+    doc.version = '0.9.0';
+    const older = zlib.gzipSync(Buffer.from(JSON.stringify(doc)));
+    fs.mkdirSync(path.join(other, 'themes'));
+    fs.writeFileSync(path.join(other, 'themes', 'g12-chicane.idv7pkg'), older);
+    const refused = lines();
+    assert.equal((await library.build(other, refused.out)).failed, 1);
+    assert.match(refused.said.join('\n'), /REFUSED {2}g12-chicane\.idv7theme\n +themes\/g12-chicane\.idv7pkg is there already and does not hold what this theme file compiles to\./);
+    assert.ok(fs.readFileSync(path.join(other, 'themes', 'g12-chicane.idv7pkg')).equals(older), 'not overwritten');
+    assert.ok(!fs.existsSync(path.join(other, 'catalog.json')));
 });
 
 test('what is not a theme the car would take is refused with the reason, and nothing is listed', async t => {
@@ -135,7 +180,7 @@ test('what is not a theme the car would take is refused with the reason, and not
     assert.ok(fs.readFileSync(path.join(dir, 'catalog.json')).equals(good));
 });
 
-test('verify finds a package that was changed by hand, a stray file and a theme file that is not listed', async t => {
+test('verify finds a package that was changed by hand and a theme file that is not listed, and notes a stray file', async t => {
     const dir = copy(t, [ONE]);
     await library.build(dir, lines().out);
     const file = path.join(dir, 'themes', 'g12-chicane.idv7pkg');
@@ -145,11 +190,19 @@ test('verify finds a package that was changed by hand, a stray file and a theme 
     fs.writeFileSync(path.join(dir, 'themes', 'stray.idv7pkg'), 'x');
     fs.writeFileSync(path.join(dir, 'sketches', 'stray.json'), '{}');
     fs.copyFileSync(path.join(root, 'sources', 'g12-arrowhead-serif.idv7theme'), path.join(dir, 'sources', 'g12-arrowhead-serif.idv7theme'));
-    const wrong = library.verify(dir, lines().out).join('\n');
+    const said = lines();
+    const wrong = library.verify(dir, said.out).join('\n');
     assert.match(wrong, /g12-chicane\.idv7pkg is not the file the catalog names/);
-    assert.match(wrong, /themes\/stray\.idv7pkg is not in the catalog/);
-    assert.match(wrong, /sketches\/stray\.json belongs to no theme of the catalog/);
     assert.match(wrong, /sources\/g12-arrowhead-serif\.idv7theme is not in the catalog/);
+    assert.doesNotMatch(wrong, /stray/);
+    const text = said.said.join('\n');
+    assert.match(text, /NOTE {5}themes\/stray\.idv7pkg is not in the catalog/);
+    assert.match(text, /NOTE {5}sketches\/stray\.json belongs to no theme of the catalog/);
+    // a build does not overwrite the changed package: the catalog named another file
+    const refused = lines();
+    assert.equal((await library.build(dir, refused.out)).failed, 1);
+    assert.match(refused.said.join('\n'), /REFUSED {2}g12-chicane\.idv7theme\n +themes\/g12-chicane\.idv7pkg is there already/);
+    assert.ok(fs.readFileSync(file).equals(bytes));
 });
 
 test('signing: only with the key in the environment, checked against the public half, and left alone when good', async t => {
