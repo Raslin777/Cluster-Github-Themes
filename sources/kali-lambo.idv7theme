@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "kali-lambo",
   "name": "Dragon Tach",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "G12 750i owner",
   "description": "A round rev dial with a red neon rim, a grey band that lights white with the revs and a red dragon glowing behind the needle; fuel and coolant bars, boost, intake, battery, outside and oil readouts in a white-framed window, the gear and the speed in large figures.",
   "license": "personal use",
@@ -279,6 +279,24 @@
   },
   "animations": {},
   "components": [
+    {
+      "id": "bg",
+      "x": 0,
+      "y": 0,
+      "width": 1920,
+      "height": 720,
+      "rotation": 0,
+      "opacity": 1,
+      "visible": true,
+      "locked": false,
+      "anchor": "top-left",
+      "animations": [],
+      "type": "rect",
+      "props": {
+        "fill": "$background",
+        "radius": 0
+      }
+    },
     {
       "id": "art-window",
       "x": 657,
