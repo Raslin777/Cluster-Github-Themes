@@ -48,19 +48,50 @@ test('the library as it is here: every theme file passes, and no private key is 
     }
 });
 
-test('the accepted Drive 8 source passes unchanged, but its warnings refuse an edited source', async t => {
-    const dir = copy(t, ['g12-drive8.idv7theme']);
-    const source = library.sources(dir)[0];
-    const original = fs.readFileSync(source.file);
-    const made = await library.make(source);
-    assert.equal(made.ok, true, made.problems.join('\n'));
-    assert.equal(made.item.id, 'g12-drive8');
-    assert.ok(fs.readFileSync(source.file).equals(original));
-    fs.appendFileSync(source.file, '\n');
-    const changed = await library.make(source);
-    assert.equal(changed.ok, false);
-    assert.match(changed.problems.join('\n'), /warning \[revs-cover-3\] layout\.reserved/);
-    assert.match(changed.problems.join('\n'), /warning \[revs-cover-4\] layout\.reserved/);
+for (const [id, warnings] of [
+    ['g12-drive8', [/warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-4\] layout\.reserved/]],
+    ['g12-drive8m', [/warning \[revs-cover-1\] layout\.reserved/, /warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-5\] layout\.reserved/, /warning budget\.layers/]]
+]) {
+    test('the accepted ' + id + ' source passes unchanged, but its warnings refuse an edited source', async t => {
+        const dir = copy(t, [id + '.idv7theme']);
+        const source = library.sources(dir)[0];
+        const original = fs.readFileSync(source.file);
+        const made = await library.make(source);
+        assert.equal(made.ok, true, made.problems.join('\n'));
+        assert.equal(made.item.id, id);
+        assert.ok(fs.readFileSync(source.file).equals(original));
+        fs.appendFileSync(source.file, '\n');
+        const changed = await library.make(source);
+        assert.equal(changed.ok, false);
+        for (const warning of warnings) assert.match(changed.problems.join('\n'), warning);
+    });
+}
+
+test('Drive listings omit private labels, including cached entries, without changing themes or packages', async t => {
+    const ids = ['g12-drive8', 'g12-drive8m'];
+    const dir = copy(t, ids.map(id => id + '.idv7theme'));
+    fs.mkdirSync(path.join(dir, 'themes'));
+    for (const id of ids) fs.copyFileSync(path.join(root, 'themes', id + '.idv7pkg'), path.join(dir, 'themes', id + '.idv7pkg'));
+    assert.equal((await library.build(dir, lines().out)).failed, 0);
+    const env = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'));
+    const body = JSON.parse(env.body);
+    for (const item of body.themes) {
+        item.name += ' (private)';
+        item.description += ' Private: BMW artwork.';
+    }
+    env.body = JSON.stringify(body);
+    fs.writeFileSync(path.join(dir, 'catalog.json'), JSON.stringify(env));
+    assert.deepEqual(await library.build(dir, lines().out), { failed: 0, changed: true });
+    const cat = catalog(dir);
+    assert.deepEqual(cat.body.themes.map(item => item.name), ['Drive 8', 'Drive 8 M']);
+    for (const item of cat.body.themes) {
+        assert.doesNotMatch(item.description, /private/i);
+        const sketch = JSON.parse(fs.readFileSync(path.join(dir, 'sketches', item.id + '.json'), 'utf8'));
+        assert.doesNotMatch(sketch.description, /private/i);
+        for (const relative of [item.source, item.path]) assert.ok(fs.readFileSync(path.join(dir, relative)).equals(fs.readFileSync(path.join(root, relative))));
+    }
+    assert.deepEqual(await library.build(dir, lines().out), { failed: 0, changed: false });
+    assert.deepEqual(library.verify(dir, lines().out), []);
 });
 
 test('a build compiles each theme file once, lists it as the car app reads it, and a second build changes nothing', async t => {

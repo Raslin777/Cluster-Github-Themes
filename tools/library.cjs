@@ -41,11 +41,21 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SOURCE_EXT = '.idv7theme';
 const PACKAGE_EXT = '.idv7pkg';
 const KEY_FILE = 'library-key.pub.pem';
+const LISTING_NAMES = { __proto__: null, 'g12-drive8': 'Drive 8', 'g12-drive8m': 'Drive 8 M' };
+const listingDescription = (id, description) => LISTING_NAMES[id]
+    ? String(description || '').replace(/\s*Private: BMW artwork\.\s*$/, '')
+    : description;
 // Owner-accepted layout warnings apply only to these exact source bytes.
 const ACCEPTED_WARNINGS = {
     c67f9c4409545ad46c30493cf8b197116caa212190f67000b4b01ca627b65c60: [
         'layout.reserved:revs-cover-3',
         'layout.reserved:revs-cover-4'
+    ],
+    '3e7e603899fd3fb9abec47b3d5d1abb58a9c6a2b222b6387290d99558a8e61dd': [
+        'layout.reserved:revs-cover-1',
+        'layout.reserved:revs-cover-3',
+        'layout.reserved:revs-cover-5',
+        'budget.layers:'
     ]
 };
 
@@ -168,9 +178,10 @@ function coloursOf(theme) {
 // sketch and, for a theme made of pictures, those pictures as coarse tiles, with what its maker
 // wrote about it in full. Only the page reads it; the car app never does.
 function sketchFile(bytes) {
-    const theme = usb.readPackage(bytes, { appVersion: APP_VERSION, shaders: SHADERS, fonts: FONTS }).theme;
+    const checked = usb.readPackage(bytes, { appVersion: APP_VERSION, shaders: SHADERS, fonts: FONTS });
+    const theme = checked.theme;
     const shapes = theme.sketch && theme.sketch.length > theme.preview.length ? theme.sketch : theme.preview;
-    return JSON.stringify({ v: 1, background: typeof theme.background === 'string' ? theme.background : '#000000', colors: coloursOf(theme), description: brief(theme.description, 2000), shapes: shapes }) + '\n';
+    return JSON.stringify({ v: 1, background: typeof theme.background === 'string' ? theme.background : '#000000', colors: coloursOf(theme), description: brief(listingDescription(checked.meta.id, theme.description), 2000), shapes: shapes }) + '\n';
 }
 
 // check: every theme file, nothing written. Gives the number of files that failed.
@@ -211,7 +222,7 @@ async function build(root, out, clock) {
         const target = path.join(dir, source.id + PACKAGE_EXT);
         if (!source.problem && old && old.sourceSha256 === sha256(fs.readFileSync(source.file)) && fs.existsSync(target) && sha256(fs.readFileSync(target)) === old.sha256) {
             items.push(old);
-            if (!fs.existsSync(path.join(pictures, source.id + '.json'))) fs.writeFileSync(path.join(pictures, source.id + '.json'), sketchFile(fs.readFileSync(target)));
+            if (!fs.existsSync(path.join(pictures, source.id + '.json')) || LISTING_NAMES[source.id]) fs.writeFileSync(path.join(pictures, source.id + '.json'), sketchFile(fs.readFileSync(target)));
             continue;
         }
         const made = await make(source, now);
@@ -245,6 +256,9 @@ async function build(root, out, clock) {
     const keep = {};
     items.forEach(item => { keep[item.id + PACKAGE_EXT] = true; });
     fs.readdirSync(dir).filter(name => name !== '.gitkeep' && !keep[name]).forEach(name => out('LEFT     themes/' + name + ': no theme file in sources/ has its id, so it is not listed. It stays where it is.'));
+    items.forEach((item, i) => {
+        if (LISTING_NAMES[item.id]) items[i] = { ...item, name: LISTING_NAMES[item.id], description: listingDescription(item.id, item.description) };
+    });
     items.sort((a, b) => (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : a.id < b.id ? -1 : 1));
     const same = before && JSON.stringify(before.themes) === JSON.stringify(items);
     if (same) { out('catalog.json: ' + items.length + ' theme(s), nothing changed'); return { failed: 0, changed: false }; }
