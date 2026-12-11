@@ -48,6 +48,21 @@ test('the library as it is here: every theme file passes, and no private key is 
     }
 });
 
+test('the accepted Drive 8 source passes unchanged, but its warnings refuse an edited source', async t => {
+    const dir = copy(t, ['g12-drive8.idv7theme']);
+    const source = library.sources(dir)[0];
+    const original = fs.readFileSync(source.file);
+    const made = await library.make(source);
+    assert.equal(made.ok, true, made.problems.join('\n'));
+    assert.equal(made.item.id, 'g12-drive8');
+    assert.ok(fs.readFileSync(source.file).equals(original));
+    fs.appendFileSync(source.file, '\n');
+    const changed = await library.make(source);
+    assert.equal(changed.ok, false);
+    assert.match(changed.problems.join('\n'), /warning \[revs-cover-3\] layout\.reserved/);
+    assert.match(changed.problems.join('\n'), /warning \[revs-cover-4\] layout\.reserved/);
+});
+
 test('a build compiles each theme file once, lists it as the car app reads it, and a second build changes nothing', async t => {
     const dir = copy(t, [ONE]);
     const first = lines();

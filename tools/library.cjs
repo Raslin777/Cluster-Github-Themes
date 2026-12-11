@@ -41,6 +41,13 @@ const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SOURCE_EXT = '.idv7theme';
 const PACKAGE_EXT = '.idv7pkg';
 const KEY_FILE = 'library-key.pub.pem';
+// Owner-accepted layout warnings apply only to these exact source bytes.
+const ACCEPTED_WARNINGS = {
+    c67f9c4409545ad46c30493cf8b197116caa212190f67000b4b01ca627b65c60: [
+        'layout.reserved:revs-cover-3',
+        'layout.reserved:revs-cover-4'
+    ]
+};
 
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const cut = (value, most) => String(value === undefined || value === null ? '' : value).slice(0, most);
@@ -91,8 +98,10 @@ async function make(source, now) {
     try { made = await compiler.compileFile(source.file, now ? { now: now } : undefined); } catch (e) { return { ok: false, problems: ['the compiler stopped: ' + ((e && e.message) || e)] }; }
     const say = (kind, list) => (list || []).map(f => kind + (f.where ? ' [' + f.where + ']' : '') + ' ' + f.code + ': ' + f.message);
     if (!made.ok) return { ok: false, problems: say('error', made.errors).concat(say('warning', made.warnings)) };
-    // a theme with a warning may draw differently in the car than in the Studio: it is sent back
-    if (made.warnings.length) return { ok: false, problems: say('warning', made.warnings).concat(['Fix these in idv7lol Studio (Build & Deploy shows them) and send the file again.']) };
+    // Unaccepted warnings still refuse publication, including any edited source.
+    const accepted = ACCEPTED_WARNINGS[sha256(text)] || [];
+    const warnings = made.warnings.filter(f => !accepted.includes(f.code + ':' + (f.where || '')));
+    if (warnings.length) return { ok: false, problems: say('warning', warnings).concat(['Fix these in idv7lol Studio (Build & Deploy shows them) and send the file again.']) };
     const bytes = Buffer.from(made.bytes);
     if (bytes.length > LIMITS.packageBytes) return { ok: false, problems: ['compiled it is ' + bytes.length + ' bytes; the car app takes ' + LIMITS.packageBytes + ' at most'] };
     let checked;
