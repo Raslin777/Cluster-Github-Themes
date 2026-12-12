@@ -62,6 +62,13 @@ const ACCEPTED_WARNINGS = {
         'layout.reserved:tach-gauge',
         'layout.reserved:rev-arc-cover',
         'budget.layers:'
+    ],
+    // Code Rain 1.6.0: the hidden text gear indicator in the gear bracket (not drawn; the gear is
+    // written by the rain), 61 layers and 12.3 MiB of pictures (9-frame rain loops everywhere)
+    e00fe38622bc730e26d5c438830ca172ab206f13cb2fff8ffd5fb8f9500a82fc: [
+        'layout.reserved:indicator-gear-1',
+        'budget.layers:',
+        'budget.images:'
     ]
 };
 
