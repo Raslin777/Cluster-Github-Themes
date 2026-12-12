@@ -50,7 +50,8 @@ test('the library as it is here: every theme file passes, and no private key is 
 
 for (const [id, warnings] of [
     ['g12-drive8', [/warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-4\] layout\.reserved/]],
-    ['g12-drive8m', [/warning \[revs-cover-1\] layout\.reserved/, /warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-5\] layout\.reserved/, /warning budget\.layers/]]
+    ['g12-drive8m', [/warning \[revs-cover-1\] layout\.reserved/, /warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-5\] layout\.reserved/, /warning budget\.layers/]],
+    ['g12-brass-nixie', [/warning \[tach-gauge\] layout\.reserved/, /warning \[rev-arc-cover\] layout\.reserved/, /warning budget\.layers/]]
 ]) {
     test('the accepted ' + id + ' source passes unchanged, but its warnings refuse an edited source', async t => {
         const dir = copy(t, [id + '.idv7theme']);

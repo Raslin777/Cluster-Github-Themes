@@ -56,6 +56,12 @@ const ACCEPTED_WARNINGS = {
         'layout.reserved:revs-cover-3',
         'layout.reserved:revs-cover-5',
         'budget.layers:'
+    ],
+    // Brass Nixie 1.0.0: the rev needle and the rev arc's band round the gear display, 56 layers
+    d6a05b54202825212b0735b8915db0fe9d0c530cfd9ef107f6a90c0ae20c6553: [
+        'layout.reserved:tach-gauge',
+        'layout.reserved:rev-arc-cover',
+        'budget.layers:'
     ]
 };
 
