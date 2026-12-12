@@ -1,5 +1,5 @@
 /* The theme compiler of idv7lol (packages theme-compiler, theme-schema, theme-engine and
- * vehicle-signals of https://github.com/ALMSTRA/idv7lol at commit 28098e2965a56a27e43cd6008da9665658d2185d),
+ * vehicle-signals of https://github.com/ALMSTRA/idv7lol at commit 6ea6e491fab2290e7e73b76d18f685b81f2c819a),
  * Copyright (C) 2026 idv7lol contributors, GNU General Public License version 3 or later,
  * with zod 4.6.7, Copyright (c) 2025 Colin McDonnell, MIT License, made into one file for My Cluster.
  * Source of this file: tools/compiler in projects/My-Cluster of
@@ -13486,6 +13486,11 @@ function profileHasSignal(profile, signalId) {
 var UNIT_IDS = Object.keys(UNITS);
 var UnitIdSchema = external_exports.enum(UNIT_IDS);
 var SignalIdSchema = external_exports.string().regex(/^[a-z][a-z0-9]*(\.[a-z0-9]+)+$/, 'signal ids look like "engine.rpm"');
+var PredictSchema = external_exports.object({
+  enabled: external_exports.boolean().default(true),
+  maxLeadMs: external_exports.number().int().min(0).max(2e3).default(400),
+  maxRate: external_exports.number().positive().optional()
+});
 var BindingSchema = external_exports.object({
   signal: SignalIdSchema,
   min: external_exports.number().optional(),
@@ -13506,7 +13511,9 @@ var BindingSchema = external_exports.object({
    */
   staleAfterMs: external_exports.number().int().positive().optional(),
   /** What a component shows while the signal is stale or unavailable. */
-  fallback: external_exports.enum(["dash", "hide", "last", "zero"]).default("dash")
+  fallback: external_exports.enum(["dash", "hide", "last", "zero"]).default("dash"),
+  /** Extrapolate between slow samples (see PredictSchema). Absent = off. */
+  predict: PredictSchema.optional()
 });
 var ConditionOpSchema = external_exports.enum([
   "eq",
@@ -14088,6 +14095,195 @@ var ComponentSchema = external_exports.lazy(
   ])
 );
 
+// .cache/idv7lol/packages/theme-schema/src/options.ts
+var OptionValueIdSchema = external_exports.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'option values look like "red" or "engine.oil.temp"');
+var OptionPatchSchema = external_exports.object({
+  component: IdSchema,
+  set: external_exports.record(
+    external_exports.string().regex(/^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z0-9]+)*$/, 'paths look like "props.needle.color"').refine((p) => !FORBIDDEN_PATHS.some((f) => p === f || p.startsWith(f + ".")), {
+      message: "an option cannot change a component's id, type, children or visibility"
+    }),
+    external_exports.unknown()
+  )
+});
+var FORBIDDEN_PATHS = ["id", "type", "props.children", "visible"];
+var OptionBindingSchema = external_exports.object({
+  min: external_exports.number().optional(),
+  max: external_exports.number().optional(),
+  unit: UnitIdSchema.optional(),
+  scale: external_exports.number().optional(),
+  offset: external_exports.number().optional(),
+  smoothing: external_exports.number().min(0).max(5).optional()
+});
+var OptionValueSchema = external_exports.object({
+  id: OptionValueIdSchema,
+  label: external_exports.string().min(1).max(40),
+  /** Palette colours this value sets, in every palette of the theme. */
+  colors: external_exports.record(external_exports.string().regex(/^[a-z][a-z0-9-]*$/), ColorLiteralSchema).prefault({}),
+  set: external_exports.array(OptionPatchSchema).max(64).default([]),
+  /** Slots: the signal the targets show. */
+  signal: SignalIdSchema.optional(),
+  binding: OptionBindingSchema.optional()
+});
+var ThemeOptionSchema = external_exports.object({
+  id: IdSchema,
+  label: external_exports.string().min(1).max(40),
+  kind: external_exports.enum(["choice", "slot"]).default("choice"),
+  /** Slots: the components (with a binding) that show the chosen signal. */
+  targets: external_exports.array(IdSchema).max(16).default([]),
+  /**
+   * Slots: a value.digital target whose label is not empty takes the value's label, so the
+   * panel names what it shows.
+   */
+  relabel: external_exports.boolean().default(true),
+  /** The value the theme is drawn with; the first when absent. */
+  default: OptionValueIdSchema.optional(),
+  values: external_exports.array(OptionValueSchema).min(1).max(24)
+}).superRefine((o, ctx) => {
+  const ids = /* @__PURE__ */ new Set();
+  o.values.forEach((v, i) => {
+    if (ids.has(v.id))
+      ctx.addIssue({
+        code: "custom",
+        message: `value "${v.id}" twice`,
+        path: ["values", i, "id"]
+      });
+    ids.add(v.id);
+    if (o.kind === "slot" && !v.signal)
+      ctx.addIssue({
+        code: "custom",
+        message: "every value of a slot names a signal",
+        path: ["values", i, "signal"]
+      });
+  });
+  if (o.default !== void 0 && !ids.has(o.default))
+    ctx.addIssue({
+      code: "custom",
+      message: `the default "${o.default}" is not one of the values`,
+      path: ["default"]
+    });
+  if (o.kind === "slot" && !o.targets.length)
+    ctx.addIssue({
+      code: "custom",
+      message: "a slot needs at least one target component",
+      path: ["targets"]
+    });
+});
+var MAX_THEME_OPTIONS = 8;
+var ThemeOptionsSchema = external_exports.array(ThemeOptionSchema).max(MAX_THEME_OPTIONS).default([]).superRefine((list, ctx) => {
+  const ids = /* @__PURE__ */ new Set();
+  list.forEach((o, i) => {
+    if (ids.has(o.id))
+      ctx.addIssue({ code: "custom", message: `option "${o.id}" twice`, path: [i, "id"] });
+    ids.add(o.id);
+  });
+});
+function defaultValueOf(o) {
+  return o.default ?? o.values[0].id;
+}
+function resolveChoices(options, choices = {}) {
+  const out = {};
+  for (const o of options) {
+    const want = choices[o.id];
+    out[o.id] = typeof want === "string" && o.values.some((v) => v.id === want) ? want : defaultValueOf(o);
+  }
+  return out;
+}
+function setPath(obj, path, value) {
+  const [head, ...rest] = path.split(".");
+  const copy = { ...obj };
+  if (!rest.length) copy[head] = structuredCloneSafe(value);
+  else {
+    const inner = copy[head];
+    copy[head] = setPath(
+      inner && typeof inner === "object" && !Array.isArray(inner) ? inner : {},
+      rest.join("."),
+      value
+    );
+  }
+  return copy;
+}
+function structuredCloneSafe(v) {
+  return v === void 0 || v === null || typeof v !== "object" ? v : JSON.parse(JSON.stringify(v));
+}
+function optionComponents(o) {
+  const ids = new Set(o.kind === "slot" ? o.targets : []);
+  for (const v of o.values) for (const p of v.set) ids.add(p.component);
+  return [...ids];
+}
+function optionTokens(o) {
+  const out = /* @__PURE__ */ new Set();
+  for (const v of o.values) for (const t of Object.keys(v.colors)) out.add(t);
+  return [...out];
+}
+function applyToComponent(c, o, v) {
+  let out = c;
+  if (o.kind === "slot" && v.signal && o.targets.includes(c.id) && c.binding) {
+    const b = c.binding;
+    const changed = b.signal !== v.signal;
+    const binding = { ...b, signal: v.signal };
+    if (changed) {
+      delete binding["min"];
+      delete binding["max"];
+      delete binding["unit"];
+      binding["scale"] = 1;
+      binding["offset"] = 0;
+    }
+    for (const [k, x] of Object.entries(v.binding ?? {})) if (x !== void 0) binding[k] = x;
+    out = { ...out, binding };
+    if (changed && c.type === "value.digital") {
+      const props = { ...c.props };
+      if (!v.binding?.unit) delete props["unit"];
+      else props["unit"] = v.binding.unit;
+      if (o.relabel && typeof props["label"] === "string" && props["label"])
+        props["label"] = v.label;
+      out = { ...out, props };
+    }
+    if (changed && c.type === "gauge.arc") {
+      const props = c.props;
+      const vt = props["valueText"];
+      if (vt && vt["unit"] !== void 0) {
+        const valueText2 = { ...vt };
+        if (v.binding?.unit) valueText2["unit"] = v.binding.unit;
+        else delete valueText2["unit"];
+        out = { ...out, props: { ...props, valueText: valueText2 } };
+      }
+    }
+  }
+  for (const p of v.set)
+    if (p.component === c.id)
+      for (const [path, value] of Object.entries(p.set)) out = setPath(out, path, value);
+  return out;
+}
+function applyThemeOptions(theme, choices = {}) {
+  const options = theme.options ?? [];
+  if (!options.length) return theme;
+  const chosen = resolveChoices(options, choices);
+  let palettes = theme.palettes;
+  let components = theme.components;
+  for (const o of options) {
+    const v = o.values.find((x) => x.id === chosen[o.id]);
+    const touched = new Set(optionComponents(o));
+    if (touched.size) {
+      const walk3 = (list) => list.map((c) => {
+        let out = touched.has(c.id) ? applyToComponent(c, o, v) : c;
+        if (out.type === "group")
+          out = { ...out, props: { ...out.props, children: walk3(out.props.children) } };
+        return out;
+      });
+      components = walk3(components);
+    }
+    if (Object.keys(v.colors).length)
+      palettes = Object.fromEntries(
+        Object.entries(palettes).map(([id, p]) => [
+          id,
+          { ...p, colors: { ...p.colors, ...v.colors } }
+        ])
+      );
+  }
+  return { ...theme, palettes, components };
+}
+
 // .cache/idv7lol/packages/theme-schema/src/theme.ts
 var SCHEMA_VERSION = 1;
 var REQUIRED_PALETTE_TOKENS = [
@@ -14214,6 +14410,8 @@ var ThemeSchema = external_exports.object({
   assets: external_exports.record(IdSchema, AssetSchema).prefault({}),
   animations: external_exports.record(IdSchema, AnimationClipSchema).prefault({}),
   components: external_exports.array(ComponentSchema),
+  /** Choices the driver makes inside this theme and readout slots (options.ts). */
+  options: ThemeOptionsSchema,
   meta: ThemeMetaSchema.prefault({})
 });
 
@@ -17632,6 +17830,207 @@ function buildPieces(theme) {
   };
 }
 
+// .cache/idv7lol/packages/theme-compiler/src/options.ts
+function themeWithChoices(raw, choices) {
+  const r = ThemeSchema.safeParse(applyThemeOptions(raw, choices));
+  if (r.success) return { ok: true, theme: r.data };
+  return {
+    ok: false,
+    issues: r.error.issues.map((i) => ({ path: formatPath(i.path), message: i.message }))
+  };
+}
+var UNIT_CHOICE = {
+  speed: { speed: "mph" },
+  temperature: { temperature: "fahrenheit" },
+  pressure: { pressure: "psi" }
+};
+function lineupProblem(base, other) {
+  if (base.pieces.length + base.images.length !== other.pieces.length + other.images.length)
+    return `it needs ${other.pieces.length + other.images.length} layers where the theme has ${base.pieces.length + base.images.length}`;
+  if (base.pieces.length !== other.pieces.length || base.images.length !== other.images.length)
+    return "it turns a picture into a drawn layer or back";
+  for (let i = 0; i < base.pieces.length; i++) {
+    const a = base.pieces[i];
+    const b = other.pieces[i];
+    if (a.key !== b.key || a.shader !== b.shader)
+      return `"${a.componentId}" becomes another kind of layer (${a.shader} \u2192 ${b.shader})`;
+    if (JSON.stringify(a.texture ?? null) !== JSON.stringify(b.texture ?? null))
+      return `"${a.componentId}" samples another picture`;
+  }
+  for (let i = 0; i < base.images.length; i++) {
+    const a = base.images[i];
+    const b = other.images[i];
+    if (a.key !== b.key || a.file !== b.file || a.iw !== b.iw || a.ih !== b.ih || JSON.stringify(a.sprite ?? null) !== JSON.stringify(b.sprite ?? null))
+      return `picture "${a.componentId}" changes size, file or frames (a value may change only its place, opacity or turn)`;
+  }
+  return null;
+}
+function changedPieces(base, other) {
+  const out = {};
+  for (let i = 0; i < base.length; i++)
+    if (JSON.stringify(base[i]) !== JSON.stringify(other[i])) out[other[i].key] = other[i];
+  return out;
+}
+function changedImages(base, other) {
+  const out = {};
+  for (let i = 0; i < base.length; i++)
+    if (JSON.stringify(base[i]) !== JSON.stringify(other[i])) out[other[i].key] = other[i];
+  return out;
+}
+function withCodeP(pieces, codeP) {
+  if (codeP !== void 0) {
+    for (const p of pieces) if (p.shader === "telltale") p.statics["u_code_p"] = [codeP];
+  }
+  return pieces;
+}
+function checkOptions(raw) {
+  const out = [];
+  const options = raw.options ?? [];
+  if (!options.length) return out;
+  const err = (code, message, path, extra = {}) => out.push({ severity: "error", code, message, path, ...extra });
+  const byId = new Map(flattenComponents(raw.components).map((f) => [f.component.id, f.component]));
+  const base = themeWithChoices(raw, {});
+  if (!base.ok) {
+    for (const i of base.issues)
+      err("option.schema", `With every option at its default: ${i.message}`, i.path);
+    return out;
+  }
+  const baseBuild = buildPieces(base.theme);
+  options.forEach((o, oi) => {
+    const at = `options[${oi}]`;
+    if (o.kind === "slot")
+      o.targets.forEach((id, ti) => {
+        const c = byId.get(id);
+        if (!c)
+          err(
+            "option.component",
+            `Slot "${o.label}" shows in "${id}", which the theme doesn't have.`,
+            `${at}.targets[${ti}]`
+          );
+        else if (!c.binding)
+          err(
+            "option.binding",
+            `Slot "${o.label}": "${id}" shows no reading (it has no binding).`,
+            `${at}.targets[${ti}]`,
+            { componentId: id }
+          );
+      });
+    o.values.forEach((v, vi) => {
+      const vat = `${at}.values[${vi}]`;
+      v.set.forEach((p, pi) => {
+        if (!byId.has(p.component))
+          err(
+            "option.component",
+            `Option "${o.label}", value "${v.label}" changes "${p.component}", which the theme doesn't have.`,
+            `${vat}.set[${pi}].component`
+          );
+      });
+      if (v.signal) {
+        const def = getSignal(v.signal);
+        if (!def)
+          err("option.signal", `Slot "${o.label}": unknown signal "${v.signal}".`, `${vat}.signal`);
+        else if (v.binding?.unit && !sameDimension(def.unit, v.binding.unit))
+          err(
+            "option.unit",
+            `Slot "${o.label}": "${v.signal}" cannot be shown in ${v.binding.unit}.`,
+            `${vat}.binding.unit`
+          );
+      }
+      if (v.id === defaultValueOf(o)) return;
+      const variant = themeWithChoices(raw, { [o.id]: v.id });
+      if (!variant.ok) {
+        for (const i of variant.issues)
+          err("option.schema", `Option "${o.label}", value "${v.label}": ${i.message}`, i.path);
+        return;
+      }
+      const why = lineupProblem(baseBuild, buildPieces(variant.theme));
+      if (why)
+        err(
+          "option.layers",
+          `Option "${o.label}", value "${v.label}" cannot be swapped in on the car: ${why}.`,
+          vat,
+          {
+            hint: "An option may change colours, texts, sizes, places and signals, not which layers exist. Hide with opacity 0."
+          }
+        );
+    });
+  });
+  const owner = /* @__PURE__ */ new Map();
+  for (const o of options)
+    for (const id of /* @__PURE__ */ new Set([
+      ...o.kind === "slot" ? o.targets : [],
+      ...o.values.flatMap((v) => v.set.map((p) => p.component))
+    ])) {
+      const first = owner.get(id);
+      if (first && first !== o.id)
+        out.push({
+          severity: "warning",
+          code: "option.overlap",
+          message: `Options "${first}" and "${o.id}" both change "${id}"; where they disagree the later one wins.`,
+          componentId: id
+        });
+      else owner.set(id, o.id);
+    }
+  return out;
+}
+function compileOptions(raw, base, codeP) {
+  const signals = /* @__PURE__ */ new Set();
+  const options = [];
+  for (const o of raw.options ?? []) {
+    const def = defaultValueOf(o);
+    const tokens = optionTokens(o);
+    const compiled = {
+      id: o.id,
+      label: o.label,
+      kind: o.kind,
+      default: def,
+      values: []
+    };
+    for (const v of o.values) {
+      if (v.signal) signals.add(v.signal);
+      const value = { id: v.id, label: v.label };
+      if (v.signal) value.signal = v.signal;
+      if (v.id !== def) {
+        const variant = themeWithChoices(raw, { [o.id]: v.id });
+        if (!variant.ok) continue;
+        const build = buildPieces(variant.theme);
+        withCodeP(build.pieces, codeP);
+        if (lineupProblem(base, build)) continue;
+        const pieces = changedPieces(base.pieces, build.pieces);
+        if (Object.keys(pieces).length) value.pieces = pieces;
+        const images = changedImages(base.images, build.images);
+        if (Object.keys(images).length) value.images = images;
+        if (tokens.length)
+          value.palettes = Object.fromEntries(
+            Object.entries(variant.theme.palettes).map(([id, p]) => [
+              id,
+              Object.fromEntries(tokens.filter((t) => p.colors[t]).map((t) => [t, p.colors[t]]))
+            ])
+          );
+        if (value.pieces) {
+          const units = {};
+          for (const group of UNIT_GROUPS) {
+            const other = convertThemeUnits(variant.theme, UNIT_CHOICE[group]);
+            if (!other.changed.length) continue;
+            const ob = buildPieces(other.theme);
+            withCodeP(ob.pieces, codeP);
+            if (ob.pieces.length !== build.pieces.length) continue;
+            const diff = changedPieces(build.pieces, ob.pieces);
+            const mine = Object.fromEntries(
+              Object.entries(diff).filter(([k]) => k in value.pieces)
+            );
+            if (Object.keys(mine).length) units[group] = mine;
+          }
+          if (Object.keys(units).length) value.units = units;
+        }
+      }
+      compiled.values.push(value);
+    }
+    options.push(compiled);
+  }
+  return { options, signals: [...signals] };
+}
+
 // .cache/idv7lol/packages/theme-compiler/src/font/glyphs.ts
 var GLYPHS = `0123456789-\xB0PRNDSMOILCATEHKXFUGBVYWQJZ/ .:%+,'!|()abcdefghijklmnopqrstuvwxyz~<>=#&*?_"`;
 var ATLAS_COLS = 32;
@@ -17737,7 +18136,11 @@ function validateTheme(doc) {
     for (const i of parsed.issues) out.error(`schema.${i.code}`, i.message, { path: i.path });
     return finish(out);
   }
-  const theme = resolveTextStyles(parsed.theme);
+  const optionFindings = checkOptions(parsed.theme);
+  out.findings.push(...optionFindings);
+  const withDefaults = themeWithChoices(parsed.theme, {});
+  if (!withDefaults.ok) return finish(out);
+  const theme = resolveTextStyles(withDefaults.theme);
   for (const id of unknownTextStyles(theme))
     out.warning(
       "text.style-unknown",
@@ -19001,6 +19404,12 @@ function compileTheme(doc, opts = {}) {
     }
   }
   if (Object.keys(units).length) compiled.units = units;
+  const raw = parseTheme(doc);
+  if (raw.ok && raw.theme.options.length) {
+    const opts2 = compileOptions(raw.theme, build, codeP);
+    compiled.options = opts2.options;
+    compiled.signals = [.../* @__PURE__ */ new Set([...compiled.signals, ...opts2.signals])].sort();
+  }
   if (Object.keys(pictures).length) {
     const sketch2 = themePreview(theme, pictures);
     if (sketch2.some((p) => p[0] === "m")) compiled.sketch = sketch2;

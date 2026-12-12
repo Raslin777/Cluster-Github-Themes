@@ -69,6 +69,16 @@ for (const [id, warnings] of [
     });
 }
 
+test('a theme\'s options are compiled in and the car app keeps them (Code Rain)', async t => {
+    const dir = copy(t, ['g12-code-rain.idv7theme']);
+    const made = await library.make(library.sources(dir)[0]);
+    assert.equal(made.ok, true, made.problems.join('\n'));
+    const usb = require(path.join(root, 'tools', 'check', 'usb_themes.js'));
+    const shaders = require(path.join(root, 'tools', 'check', 'shaders.js'));
+    const checked = usb.readPackage(made.bytes, { appVersion: '0.2.34', shaders: shaders, fonts: ['sans'] });
+    assert.deepEqual((checked.theme.options || []).map(o => o.id), ['rain', 'console', 'slot-a', 'slot-b']);
+});
+
 test('Drive listings omit private labels, including cached entries, without changing themes or packages', async t => {
     const ids = ['g12-drive8', 'g12-drive8m'];
     const dir = copy(t, ids.map(id => id + '.idv7theme'));
