@@ -69,6 +69,14 @@ const ACCEPTED_WARNINGS = {
         'layout.reserved:indicator-gear-1',
         'budget.layers:',
         'budget.images:'
+    ],
+    // Drive 8 - M5 Classic 5.2.0: the rev needle, its trail and the digital revs round the gear
+    // display, 50 layers
+    '9bc4124145a931062049f3709a213d6b3688b8b4e680327e51c061bd4fce927e': [
+        'layout.reserved:wake-rpm',
+        'layout.reserved:digital-rpm',
+        'layout.reserved:needle-rpm',
+        'budget.layers:'
     ]
 };
 

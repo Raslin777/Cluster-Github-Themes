@@ -52,7 +52,8 @@ for (const [id, warnings] of [
     ['g12-drive8', [/warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-4\] layout\.reserved/]],
     ['g12-drive8m', [/warning \[revs-cover-1\] layout\.reserved/, /warning \[revs-cover-3\] layout\.reserved/, /warning \[revs-cover-5\] layout\.reserved/, /warning budget\.layers/]],
     ['g12-brass-nixie', [/warning \[tach-gauge\] layout\.reserved/, /warning \[rev-arc-cover\] layout\.reserved/, /warning budget\.layers/]],
-    ['g12-code-rain', [/warning \[indicator-gear-1\] layout\.reserved/, /warning budget\.layers/, /warning budget\.images/]]
+    ['g12-code-rain', [/warning \[indicator-gear-1\] layout\.reserved/, /warning budget\.layers/, /warning budget\.images/]],
+    ['g12-drive8-m5-classic', [/warning \[wake-rpm\] layout\.reserved/, /warning \[digital-rpm\] layout\.reserved/, /warning \[needle-rpm\] layout\.reserved/, /warning budget\.layers/]]
 ]) {
     test('the accepted ' + id + ' source passes unchanged, but its warnings refuse an edited source', async t => {
         const dir = copy(t, [id + '.idv7theme']);
